@@ -5,7 +5,7 @@
 <h1 align="center">quantjobs</h1>
 
 <p align="center">
-  Internship and new-grad postings, read straight from 187 firms' own job boards —<br>
+  Internship and new-grad postings, read straight from 192 firms' own job boards —<br>
   quant shops and big tech — with a tracker for everything you apply to.
 </p>
 
@@ -46,20 +46,12 @@ two dates on one step, and anything still owed is badged **to do**.
 One Swift package. The window and the page builder share every adapter, matcher and
 filter — the page is not a second implementation that has to be kept in step.
 
-```mermaid
-flowchart LR
-    B["193 job boards<br/>23 kinds of source"] --> A
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/architecture-dark.png">
+  <img alt="198 job boards feed the adapters and matchers inside one Swift package; the macOS window writes your files, the page builder writes the phone page" src="docs/img/architecture-light.png">
+</picture>
 
-    subgraph A ["QuantJobs · one Swift package"]
-        direction TB
-        AD["adapters"] --> M["matchers<br/>categories · levels · places"]
-        M --> W["the window<br/>(macOS only)"]
-        M --> P["the page builder<br/>(runs anywhere)"]
-    end
-
-    W --> C[("companies.json<br/>.tracked.json")]
-    P --> H["index.html"]
-```
+<sub>Drawn in TikZ: [docs/diagrams](docs/diagrams), rebuilt with `docs/diagrams/build.sh`.</sub>
 
 `--check` runs the whole pipeline in a terminal, which is how the boards are tested
 without a UI. See [INTERNALS.md](INTERNALS.md).
@@ -139,12 +131,27 @@ Level badge are omitted there. The original title remains on hover.
 Internship with High School below it; spring and summer stay below the role while
 their intake year stays in the badge.
 
+Pay appears where the posting states it — often only on the posting's own page,
+so after each refresh the app reads those pages in the background (Greenhouse,
+Workday, Stripe, Google, Meta, Optiver, Two Sigma, D. E. Shaw) and remembers the
+answer in `.pay-cache.json`, reading each posting once. The Pay column converts
+every range to an hourly figure so rows compare and sort. A row merging several
+offices spans all of their ranges, marked "…" when some office states nothing or
+uses another currency; the panel lists pay office by office. A row stating nothing
+shows, dimmed and labelled with the country, what the same firm states for the
+same kind of role elsewhere — usually the US, where the law requires it. A US
+new-grad or full-time row can instead show "H-1B": the median early-career base
+salary the firm filed with the US Department of Labor for that kind of role and
+city, from its public visa wage filings — rebuilt monthly by a GitHub workflow and
+picked up by the app on its own. A Levels.fyi
+button opens self-reported pay for that firm and role.
+
 Firm tiers are an editorial shortlist, with a narrower Tier 1 and consistent tiers
 across each firm's boards. See [the tier criteria](docs/firm-tiers.md).
 
 ## Which firms are wired up
 
-193 board entries across 187 firms, read through 23 kinds of source. Most are
+198 board entries across 192 firms, read through 23 kinds of source. Most are
 ordinary ATS boards — Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Oracle
 Cloud, Eightfold, Jibe. The rest needed adapters of their own:
 
@@ -156,13 +163,14 @@ Cloud, Eightfold, Jibe. The rest needed adapters of their own:
 | Google, Apple | read from their own careers sites |
 | D. E. Shaw, G-Research | no ATS at all; one hydrates a Next.js payload, the other server-renders its cards |
 | Citadel, Optiver, Two Sigma | own careers platforms |
-| Hudson River Trading, Marshall Wace, Plaid | read from their sitemaps |
+| Hudson River Trading, Marshall Wace | read from their sitemaps |
 
-**Nine firms have nothing readable**, and each carries a dated `note` in
+**Twelve firms have nothing readable**, and each carries a dated `note` in
 `companies.json` saying what was tried: Goldman Sachs and Cisco render everything
-client-side and hide the endpoint; Tesla, Bloomberg, BlackRock and Microsoft answer
-403 to scripted callers; Bridgewater, ExodusPoint and Quantlab publish no listings
-at all.
+client-side and hide the endpoint; Tesla, Bloomberg, BlackRock, Microsoft and Uber
+answer 403 to scripted callers; Bridgewater, ExodusPoint and Quantlab publish no
+listings at all; xAI and Cursor were folded into SpaceX, whose board is listed
+separately.
 
 `enabled` is the shipped default: every board with something readable starts on.
 Your own Firms selection is kept in `.firms.json` beside it, which is gitignored, so
@@ -214,8 +222,9 @@ rather than by the network.
   status bar and never takes the run down.
 - Nothing is authenticated — these are the same public endpoints the firms' own
   careers pages call.
-- A full run is about 23 seconds for 193 boards. `quantjobs --check --timing` prints
-  where it goes.
+- A full run over all 198 boards is about a minute, most of it a handful of large
+  Workday tenants; with a typical selection of firms it is well under that.
+  `quantjobs --check --timing` prints where it goes.
 
 ## More
 

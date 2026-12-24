@@ -19,9 +19,10 @@ unique, so a second person cannot deploy to it even by accident — theirs is
 their password. Nothing is shared between two people running this, in either
 direction.
 
-Three things name this repository, and a fork should change them: the project name
+Four things name this repository, and a fork should change them: the project name
 in `.github/workflows/fetch.yml`, `Updater.repo` (which decides whose releases the
-app offers you), and `SharedLedger.url` (whose first-seen dates it reads). The
+app offers you), `SharedLedger.url` (whose first-seen dates it reads) and
+`Filings.url` (whose H-1B salary table it reads). The
 worker learns its own repository from the deploy, so the ⟳ button follows the fork
 without being told.
 

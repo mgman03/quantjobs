@@ -70,7 +70,7 @@ in `ATS` (`Models.swift`).
 
 Apple, Google and Meta used to come second-hand from the Simplify feed; each now
 has an adapter that reads the firm's own careers site (`apple`, `google`, `meta`).
-Hudson River Trading, Marshall Wace and Plaid are read from their sitemaps.
+Hudson River Trading and Marshall Wace are read from their sitemaps; Plaid moved to Ashby.
 Chicago Trading Co, Maven Securities and PEAK6, once listed here as having no
 source, now have ordinary boards.
 
@@ -98,8 +98,75 @@ Two rules are load-bearing and easy to get backwards:
   codes. `IL` is both Illinois and Israel, `CA` both California and Canada — checking
   countries first quietly filed every Chicago job under Asia.
 
-`tools-build-locations.py` regenerates the gazetteer. You only need it if you're
+`tools/build-locations.py` regenerates the gazetteer. You only need it if you're
 extending it.
+
+## How pay is read
+
+`Pay.swift`. Three boards hand over pay as data when asked: Greenhouse's
+`pay_input_ranges` (`pay_transparency=true`, amounts in cents, the unit only in
+the range's free-text title), Ashby's `compensation.summaryComponents`
+(`includeCompensation=true`, equity and bonus parts skipped) and Lever's
+`salaryRange`. Everything else comes from the description, which states ranges
+in every wording there is — "$58 - $70 an hour", "weekly base salary range
+$3,500-5,700", "€3500 - €3700 monthly", "240,000 USD - 379,500 USD".
+
+The parser only takes ranges with a currency on them: a lone figure in prose is
+as often a fund size or a signing bonus. A unit written right after the numbers
+beats one earlier in the sentence ("annual base salary range: $43 - $48/hour" is
+hourly), then the last unit word before them, then magnitude — under 300 an
+hour, over 20,000 a year, and in between nothing rather than a guess. Anything
+outside $8–600 an hour is a misread and dropped.
+
+Most postings that state pay do so only on their own page, so `PayLookup.swift`
+reads those after a refresh: Greenhouse's per-job API (description and pay
+fields), Workday's job detail, Meta's page data (`compensation_amount_minimum`),
+and the server-rendered pages of Stripe, Google, Optiver, Two Sigma and D. E.
+Shaw — with `<script>` blocks removed first, because Google's embeds a dozen
+other postings' pay and a posting stating none used to inherit one of theirs.
+Internship and new-grad postings only, US first, four at a time, at most 300 a
+run, remembered by URL in `.pay-cache.json`; one that stated nothing is asked
+again after a week in the US and a month elsewhere. Outside the US almost
+nothing is stated (Stripe and some of Google's EU postings are the exceptions),
+so rows there borrow what the same firm states for the same kind of role —
+`AppModel.payHints`, by firm, `LevelsFYI.role` and level, preferring the row's
+own country, then the US — shown dimmed and labelled with that country. Apple,
+SIG, Citadel and Jane Street state nothing readable anywhere.
+
+A merged row carries each office's pay on its `Variant`, so the column spans
+them all and the panel lists them office by office.
+
+Single figures count too — quant firms mostly write "Base Salary: $250,000" —
+but only with a pay word shortly before the number and no bonus, relocation or
+housing word in between, or an hourly unit right after it.
+
+Firms that state pay nowhere — Jane Street, Citadel, SIG, Apple — still file
+it: every H-1B hire's salary goes to the Department of Labor, which publishes
+the filings quarterly as public-domain spreadsheets. `tools/build-filings.py`
+reduces those to `filings.json`: certified full-time filings for the firms in
+`companies.json` without senior titles — not by prevailing-wage level, which
+quant firms set at III-IV even for new grads — taking the midpoint of each
+filed range, grouped by firm, kind of role and worksite city into a count and
+quartiles of annual base salary. The app (`Filings.swift`) shows the median for a full-time
+row stating no pay, the row's city when there are filings there, else the firm's
+US-wide figure, marked "US H-1B" on a row outside the US; never for
+internships, which aren't on H-1Bs. `--fetch` downloads the newest four quarterly
+files itself, and `.github/workflows/filings.yml` runs it monthly and commits
+`filings.json` when a quarter changed it. Installed apps fetch that committed
+copy weekly (`Filings.url`, saved as `.filings.json`) and use whichever copy
+covers the latest filings, so new figures arrive without a rebuild. Firms whose filing name isn't
+their roster name with a legal suffix — Jump files as Jump Operations, IMC as
+IMC Americas — are mapped in the script's `EMPLOYERS`.
+
+Levels.fyi is linked, never fetched. It has no free API, its pages refuse
+non-browser requests, and its policy objects to its data being collected and
+republished — a link shows the same numbers without any of that. The link goes
+to the role, not the firm: internships to `/internships/Jane-Street/
+Quantitative-Trader-Intern/`, other roles to the firm's page for that job family
+(quant researchers are under data science there, quant developers under
+software). The role is read from the title, with the category only where the
+title is generic; anyone who engineers or develops is software, so a "Trading
+Systems Engineer" is not sent to trader pay.
 
 ## The headless mode
 

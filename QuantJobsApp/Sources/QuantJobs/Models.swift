@@ -390,6 +390,32 @@ struct Job: Identifiable, Hashable, Sendable, Codable {
 
     var linkUnverified: Bool { linkStatus != "ok" }
 
+    /// The pay the posting states — from a field of the board's, or read out
+    /// of the description. Optional rather than defaulted so caches and
+    /// tracking files written before it existed still decode: the synthesized
+    /// decoder only tolerates a missing key for an Optional.
+    var pay: [PayRange]? = nil
+    /// Every range the row stands for: its own and, on a merged row, each
+    /// other location's. Showing only the lead posting's made a row for four
+    /// offices read as if one office's pay applied to all of them.
+    var allPay: [PayRange] { (pay ?? []) + variants.flatMap { $0.pay ?? [] } }
+    /// "…" when the row's figure isn't the whole story: other currencies, or
+    /// offices that state nothing. The tooltip and the panel list each one.
+    var payColumn: String? {
+        guard let text = Pay.column(allPay) else { return nil }
+        let partial = isMerged && payByLocation.contains { $0.pay.isEmpty }
+        return partial && !text.hasSuffix(" …") ? text + " …" : text
+    }
+    var paySortKey: Double { Pay.sortKey(allPay) }
+
+    /// Pay per location for the detail panel, lead posting first.
+    var payByLocation: [(location: String, pay: [PayRange])] {
+        // The lead's own location, not `places`: on a merged row that holds
+        // every office the row stands for.
+        [(LocationParser.format(LocationParser.parse(location), raw: location), pay ?? [])]
+            + variants.map { ($0.locationDisplay, $0.pay ?? []) }
+    }
+
     /// Worked out once per scrape so category and level become instant
     /// filters instead of reasons to re-fetch every board.
     var matchedCategories: Set<String> = []
@@ -410,6 +436,8 @@ struct Job: Identifiable, Hashable, Sendable, Codable {
         var url: String
         var posted: String
         var key: String
+        /// Optional so variants written before pay existed still decode.
+        var pay: [PayRange]? = nil
     }
 
     var id: String { key }
@@ -682,7 +710,7 @@ struct Job: Identifiable, Hashable, Sendable, Codable {
     /// anything written to disk.
     enum CodingKeys: String, CodingKey {
         case company, title, location, url, posted, department, description
-        case ats, tags, level, places, variants, linkStatus
+        case ats, tags, level, places, variants, linkStatus, pay
         // matchedStacks is deliberately absent: Swift's synthesized decoder
         // throws on a missing key rather than using the property's default, so
         // adding it here made every tracked entry written by an earlier build

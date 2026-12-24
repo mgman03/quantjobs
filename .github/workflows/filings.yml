@@ -1,0 +1,50 @@
+# Rebuilds filings.json — the H-1B base salaries the app shows for full-time
+# postings that state no pay — from the Department of Labor's quarterly
+# disclosure files, and commits it when a new quarter has changed it. Installed
+# apps fetch the committed copy (Filings.url), so nobody downloads anything.
+#
+# Monthly, because the Department publishes a quarter a month or two after it
+# ends, on no fixed date; a run with nothing new commits nothing.
+name: filings
+
+on:
+  schedule:
+    - cron: "41 6 3 * *"        # the 3rd of each month, 06:41 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: filings
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write           # to commit filings.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install openpyxl
+        run: python -m pip install openpyxl
+      # The quarterly files are 80-250 MB each and only change when a quarter is
+      # published, so they're kept between runs rather than fetched every month.
+      - name: Restore downloaded quarters
+        uses: actions/cache@v4
+        with:
+          path: .local-audit/lca
+          key: lca-${{ github.run_id }}
+          restore-keys: lca-
+      - name: Build filings.json
+        run: python tools/build-filings.py --fetch .local-audit/lca
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- filings.json; then
+            echo "no new quarter"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add filings.json
+          git commit -m "Update H-1B salary filings"
+          git push

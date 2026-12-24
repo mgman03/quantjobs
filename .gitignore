@@ -6,6 +6,8 @@
 .meta-cache.json
 .sync.json
 .firms.json
+.pay-cache.json
+.filings.json
 
 # Written by the app to know which bundled roster it last merged.
 .seed-version

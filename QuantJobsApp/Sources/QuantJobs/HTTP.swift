@@ -25,13 +25,38 @@ enum HTTP {
         #endif
     }
 
+    /// A host that can't be found, refuses the connection or stays silent past
+    /// the timeout won't answer a second later either: retrying those is what
+    /// made one unreachable board cost a minute and a half. Dropped connections
+    /// and server errors keep the full retries; Meta, the one source that times
+    /// out under its own load, has a second pass of its own.
+    static func notWorthRetrying(_ error: Error, attempt: Int) -> Bool {
+        let e = error as NSError
+        guard e.domain == NSURLErrorDomain else { return false }
+        return [NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost,
+                NSURLErrorDNSLookupFailed, NSURLErrorTimedOut].contains(e.code)
+    }
+
+    /// "Too many requests" is the one 4xx that is not an answer: Workday sends
+    /// it when several of its tenants are read at once, and failing there
+    /// dropped Intel, Micron, KLA and others from a run. Wait as long as the
+    /// server asks — at most ten seconds — or back off as for a 5xx.
+    static func waitAfter429(_ response: URLResponse, attempt: Int) -> Double {
+        let asked = (response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+        return min(10, asked ?? 1.5 * Double(attempt + 1) + Double.random(in: 0...1))
+    }
+
     static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
         + "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 25
+        // Fifteen seconds of silence: no board here takes longer than a few to
+        // start answering, and at 25 with two retries a host that had gone
+        // dark (SIG's job board, December 2026) held every launch for 80s.
+        cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 60
         cfg.httpAdditionalHeaders = [
             "User-Agent": userAgent,
@@ -53,7 +78,7 @@ enum HTTP {
     /// one request and none of them should hit a host twenty ways at once.
     static let bulkSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 25
+        cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 60
         cfg.httpAdditionalHeaders = [
             "User-Agent": userAgent,
@@ -91,6 +116,11 @@ enum HTTP {
             do {
                 let (data, response) = try await (session ?? Self.session).data(for: req)
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if code == 429, attempt < retries {
+                    last = .http(code)
+                    try await Task.sleep(for: .seconds(Self.waitAfter429(response, attempt: attempt)))
+                    continue
+                }
                 if (400..<500).contains(code) { throw FetchError.http(code) }
                 if code >= 500 {
                     last = .http(code)
@@ -103,6 +133,7 @@ enum HTTP {
                 throw CancellationError()
             } catch {
                 last = .transport((error as NSError).localizedDescription)
+                if Self.notWorthRetrying(error, attempt: attempt) { throw last }
             }
 
             if attempt < retries {
@@ -110,6 +141,78 @@ enum HTTP {
             }
         }
         throw last
+    }
+
+    /// The start of a page, read only until `markers` have all appeared in
+    /// order (or `limit` bytes), with the rest of the download cancelled.
+    ///
+    /// Meta's posting pages grew to a megabyte each, of which the JobPosting
+    /// data is the first five kilobytes; it ignores Range requests, so reading
+    /// whole pages took the ~120 a launch refreshes from seconds to 50. Off
+    /// Apple platforms there is no streaming API in Foundation, so this falls
+    /// back to the whole page — only the scheduled fetch runs there.
+    static func head(_ urlString: String, until markers: [String], limit: Int = 262_144,
+                     headers: [String: String] = [:], retries: Int = 2,
+                     using session: URLSession? = nil) async throws -> Data {
+        #if canImport(Darwin)
+        guard let url = URL(string: urlString) else {
+            throw FetchError.misconfigured("bad URL: \(urlString)")
+        }
+        let needles = markers.map { Data($0.utf8) }
+        var last: FetchError = .transport("unknown")
+        for attempt in 0...retries {
+            var req = URLRequest(url: url)
+            for (field, value) in headers { req.setValue(value, forHTTPHeaderField: field) }
+            do {
+                let (bytes, response) = try await (session ?? Self.session).bytes(for: req)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if code == 429, attempt < retries {
+                    bytes.task.cancel()
+                    last = .http(code)
+                    try await Task.sleep(for: .seconds(Self.waitAfter429(response, attempt: attempt)))
+                    continue
+                }
+                if (400..<500).contains(code) { bytes.task.cancel(); throw FetchError.http(code) }
+                if code >= 500 {
+                    bytes.task.cancel()
+                    last = .http(code)
+                } else {
+                    var buffer = Data()
+                    buffer.reserveCapacity(16_384)
+                    var next = 0                    // index of the marker being looked for
+                    var searchFrom = 0
+                    for try await byte in bytes {
+                        buffer.append(byte)
+                        // Check every so often rather than on each byte.
+                        if buffer.count % 1024 == 0 || buffer.count >= limit {
+                            while next < needles.count,
+                                  let r = buffer.range(of: needles[next],
+                                                       in: max(0, searchFrom - needles[next].count)..<buffer.count) {
+                                searchFrom = r.upperBound
+                                next += 1
+                            }
+                            if next == needles.count || buffer.count >= limit { break }
+                        }
+                    }
+                    bytes.task.cancel()
+                    return buffer
+                }
+            } catch let e as FetchError {
+                throw e
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                last = .transport((error as NSError).localizedDescription)
+                if Self.notWorthRetrying(error, attempt: attempt) { throw last }
+            }
+            if attempt < retries {
+                try await Task.sleep(for: .milliseconds(1500 * (attempt + 1)))
+            }
+        }
+        throw last
+        #else
+        return try await data(urlString, headers: headers, retries: retries, using: session)
+        #endif
     }
 
     static func json(_ urlString: String, body: Data? = nil,

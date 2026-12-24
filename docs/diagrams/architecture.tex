@@ -1,0 +1,70 @@
+% The README's "How it fits together" diagram. Built by ./build.sh into
+% light and dark PNGs; GitHub picks one by colour scheme.
+%
+%   lualatex "\def\theme{dark}\input{architecture}"
+\documentclass{article}
+\usepackage{fontspec}
+\setmainfont{Helvetica Neue}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+
+\providecommand\theme{light}
+\def\dark{dark}
+\ifx\theme\dark
+  \definecolor{ink}{HTML}{E6EDF3}  \definecolor{muted}{HTML}{8B949E}
+  \definecolor{card}{HTML}{161B22} \definecolor{edge}{HTML}{30363D}
+  \definecolor{pkg}{HTML}{0D2A26}  \definecolor{accent}{HTML}{3FC8A1}
+\else
+  \definecolor{ink}{HTML}{1F2328}  \definecolor{muted}{HTML}{59636E}
+  \definecolor{card}{HTML}{FFFFFF} \definecolor{edge}{HTML}{D1D9E0}
+  \definecolor{pkg}{HTML}{E9F7F2}  \definecolor{accent}{HTML}{1F8A6C}
+\fi
+
+\tikzset{
+  box/.style={draw=edge, fill=card, rounded corners=7pt, line width=0.8pt,
+              align=center, inner xsep=11pt, inner ysep=8pt, text=ink,
+              font=\small, minimum height=1.25cm},
+  title/.style={font=\small\bfseries, text=ink},
+  note/.style={font=\scriptsize, text=muted},
+  flow/.style={-{Stealth[length=6pt,width=5pt]}, line width=1pt, draw=muted},
+}
+\newcommand\two[2]{{\bfseries #1}\\[1pt]{\scriptsize\color{muted}#2}}
+
+\newsavebox\diagram
+\begin{document}
+\sbox\diagram{%
+\begin{tikzpicture}[node distance=0.55cm and 0.9cm]
+  % Sources
+  \node[box] (boards) {\two{198 job boards}{23 kinds of source}};
+  % Inside the package
+  \node[box, right=1.4cm of boards] (adapters) {\two{Adapters}{one per kind of board}};
+  \node[box, right=of adapters] (matchers) {\two{Matchers}{category · level · place · pay}};
+  \node[box, minimum width=4.3cm, right=1.25cm of matchers, yshift=0.95cm] (window)
+    {\two{The window}{the macOS app}};
+  \node[box, minimum width=4.3cm, right=1.25cm of matchers, yshift=-0.95cm] (page)
+    {\two{The page builder}{runs anywhere, Linux too}};
+  % Outputs, in one column outside the package
+  \node[box, minimum width=4.6cm, right=1.9cm of window] (state)
+    {\two{Your files}{firms, saved roles, applications}};
+  \node[box, minimum width=4.6cm, right=1.9cm of page] (html)
+    {\two{index.html}{the phone page}};
+
+  \begin{scope}[on background layer]
+    \node[fill=pkg, draw=accent, line width=0.9pt, rounded corners=11pt,
+          inner sep=12pt, fit=(adapters)(matchers)(window)(page),
+          label={[title, text=accent, anchor=south west, xshift=4pt]north west:QuantJobs · one Swift package}] (pkgbox) {};
+  \end{scope}
+
+  \draw[flow] (boards) -- (adapters);
+  \draw[flow] (adapters) -- (matchers);
+  \draw[flow] (matchers.east) -- ++(0.45,0) |- (window.west);
+  \draw[flow] (matchers.east) -- ++(0.45,0) |- (page.west);
+  \draw[flow] (window) -- (state);
+  \draw[flow] (page) -- (html);
+\end{tikzpicture}}%
+% Page exactly the size of the drawing, plus a margin.
+\newdimen\pad \pad=6pt
+\pagewidth=\dimexpr\wd\diagram+2\pad\relax
+\pageheight=\dimexpr\ht\diagram+\dp\diagram+2\pad\relax
+\shipout\vbox{\kern-1in\kern\pad\moveleft1in\hbox{\kern\pad\usebox\diagram}}
+\end{document}

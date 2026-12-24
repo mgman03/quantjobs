@@ -349,6 +349,230 @@ struct RegressionTests {
     }
 
     @Test
+    func testPayIsReadFromRealPostingText() {
+        func read(_ text: String) -> [String] {
+            Pay.parse(text).map { "\($0.min)-\($0.max) \($0.currency)/\($0.unit.rawValue)" }
+        }
+        // Every line from a real internship posting.
+        #expect(read("The estimated US hourly rate for this role is $58 - $70 an hour")
+                == ["58.0-70.0 USD/hour"])
+        #expect(read("Anticipated New York weekly base salary range $3,500-5,700. Benefits:")
+                == ["3500.0-5700.0 USD/week"])
+        #expect(read("The minimum and maximum salary for this position is €3500 - €3700 monthly")
+                == ["3500.0-3700.0 EUR/month"])
+        // A unit right after the numbers beats the template's heading.
+        #expect(read("Current anticipated annual base salary range: $43 - $48/hour Base salary")
+                == ["43.0-48.0 USD/hour"])
+        #expect(read("The base salary range is 240,000 USD - 379,500 USD.")
+                == ["240000.0-379500.0 USD/year"])
+        #expect(read("The annual base salary range is $130,000–$175,000 (USD), which will be prorated")
+                == ["130000.0-175000.0 USD/year"])
+        #expect(read("Salary Range: $5,000 - $5,800 weekly (salary range is exclusive of sign on bonuses")
+                == ["5000.0-5800.0 USD/week"])
+        #expect(read("Compensation: Hourly Range: $40-45/hr The final hourly rate")
+                == ["40.0-45.0 USD/hour"])
+        #expect(read("The hourly pay range for this position is $57 - $69. Compensation offered")
+                == ["57.0-69.0 USD/hour"])
+        #expect(read("US Salary range: $15,000 - $20,000 per month") == ["15000.0-20000.0 USD/month"])
+        #expect(read("The annual base salary range is $120000.00-$180000.00 (USD)")
+                == ["120000.0-180000.0 USD/year"])
+        #expect(read("Base pay $171K – $190K") == ["171000.0-190000.0 USD/year"])
+        // Two cities, two ranges.
+        #expect(read("San Francisco area is $64-$68/hour. New York City area is $58-$62/hour USD")
+                == ["64.0-68.0 USD/hour", "58.0-62.0 USD/hour"])
+        // One figure, as quant firms state it.
+        #expect(read("Base Salary: $250,000 About Us IMC is") == ["250000.0-250000.0 USD/year"])
+        #expect(read("The estimated base salary for this role (annualized) is $300,000 per year.")
+                == ["300000.0-300000.0 USD/year"])
+        #expect(read("COMPENSATION AND BENEFITS: Business Operations Intern/Freshman/Sophomore: $24.50 USD per hour")
+                == ["24.5-24.5 USD/hour"])
+        #expect(read("Since our founding we have invested more than $4.5B in 100+ companies").isEmpty)
+        #expect(read("Annual base salary range $150,000, plus a sign-on bonus of $20,000")
+                == ["150000.0-150000.0 USD/year"])
+        // Firms' own sites.
+        #expect(read("benefits listed above. Base Salary Range $200,000 — $200,000 USD Footer")
+                == ["200000.0-200000.0 USD/year"])
+        #expect(read("The weekly base pay for this role will be between $4,325/Week (Bachelors)")
+                == ["4325.0-4325.0 USD/week"])
+        #expect(read("The position offers a monthly base salary of $13,000, overtime pay, a sign-on "
+                     + "bonus, and a choice of furnished summer housing or a $10,000 housing allowance.")
+                == ["13000.0-13000.0 USD/month"])
+        #expect(read("Pay: $7,650 - $12,667 per month") == ["7650.0-12667.0 USD/month"])
+        // Not wages.
+        #expect(read("We manage $5-10 million per strategy").isEmpty)
+        #expect(read("Founded 2001 - 2003, we offer a 401(k)").isEmpty)
+        #expect(read("Bonus of $1,000 - $2,000 at signing").isEmpty)
+    }
+
+    @Test
+    func testPayFromBoardFieldsAndColumn() {
+        let greenhouse = Pay.greenhouse([["min_cents": 5400, "max_cents": 6000, "currency_type": "USD",
+                                          "title": "SF Bay Area Hourly Rate"]])
+        #expect(greenhouse.first?.unit == .hour && greenhouse.first?.max == 60)
+        #expect(greenhouse.first?.label == "SF Bay Area")
+        let annual = Pay.greenhouse([["min_cents": 20000000, "max_cents": 25000000,
+                                      "currency_type": "USD", "title": "Annual Base Salary Range "]])
+        #expect(annual.first?.unit == .year)
+        let ashby = Pay.ashby(["summaryComponents": [
+            ["compensationType": "EquityCashValue", "interval": "1 YEAR", "currencyCode": "USD"],
+            ["compensationType": "Salary", "interval": "1 MONTH", "currencyCode": "USD",
+             "minValue": 12500, "maxValue": 12500]]])
+        #expect(ashby.count == 1 && ashby.first?.unit == .month)
+        let lever = Pay.lever(["currency": "USD", "interval": "per-hour-wage", "min": 45, "max": 55])
+        #expect(lever.first?.unit == .hour)
+
+        // The column compares per hour, whatever the posting's unit.
+        #expect(Pay.column(annual) == "$96–120/hr")
+        #expect(Pay.column(greenhouse) == "$54–60/hr")
+        #expect(Pay.column(ashby) == "$72/hr")
+        #expect(Pay.column([]) == nil)
+        #expect(Pay.sortKey(annual) > Pay.sortKey(greenhouse))
+        #expect(annual.first?.stated == "$200,000 – $250,000 a year")
+    }
+
+    @Test
+    func testPayLookupPicksPostingsWorthReading() {
+        let us = Place(city: "New York", region: "New York", regionAbbr: "NY", country: "US",
+                       countryName: "United States", continent: "North America")
+        let uk = Place(city: "London", country: "GB", countryName: "United Kingdom", continent: "Europe")
+        func posting(_ url: String, _ place: Place, level: String = "intern",
+                     ats: ATS = .greenhouse, pay: [PayRange]? = nil) -> Job {
+            var p = job("Software Engineer Intern")
+            p.url = url; p.places = [place]; p.level = level; p.ats = ats; p.pay = pay
+            return p
+        }
+        let hourly = [PayRange(min: 50, max: 60, currency: "USD", unit: .hour)]
+        let jobs = [
+            posting("a", us),                         // read
+            posting("b", uk),                         // outside the US: read, after the US
+            posting("c", us, level: ""),              // not early-career
+            posting("d", us, ats: .lever),            // its list already has descriptions
+            posting("e", us, pay: hourly),            // already has pay
+            posting("f", us),                         // asked recently, said nothing
+            posting("g", us),                         // asked long ago, said nothing
+            posting("h", us),                         // already answered
+        ]
+        let cache: [String: PayLookup.Entry] = [
+            "f": .init(checked: "2026-10-27", pay: []),
+            "g": .init(checked: "2026-10-01", pay: []),
+            "h": .init(checked: "2026-10-01", pay: hourly),
+        ]
+        #expect(PayLookup.candidates(jobs, cache: cache, today: "2026-10-29").map(\.url) == ["a", "g", "b"])
+
+        // Hints match the kind of role, not the exact title.
+        var other = posting("y", us)
+        other.title = "Software Engineering Internship (C++)"
+        #expect(AppModel.payHintKey(posting("x", uk)) == AppModel.payHintKey(other))
+
+        // A merged row's pay is every location's, not just the lead's.
+        var merged = posting("m", us, pay: hourly)
+        merged.variants = [
+            Job.Variant(location: "London", locationDisplay: "London, GB", url: "m2", posted: "", key: "m2",
+                        pay: [PayRange(min: 30, max: 40, currency: "GBP", unit: .hour)]),
+            Job.Variant(location: "Chicago", locationDisplay: "Chicago, US", url: "m3", posted: "", key: "m3",
+                        pay: [PayRange(min: 70, max: 80, currency: "USD", unit: .hour)]),
+            Job.Variant(location: "Austin", locationDisplay: "Austin, US", url: "m4", posted: "", key: "m4"),
+        ]
+        #expect(merged.payColumn == "$50–80/hr …")
+        // Two offices, one stating pay: marked as partial.
+        var half = posting("h1", us, pay: hourly)
+        half.variants = [Job.Variant(location: "Amsterdam", locationDisplay: "Amsterdam, NL",
+                                     url: "h2", posted: "", key: "h2")]
+        #expect(half.payColumn == "$50–60/hr …")
+        #expect(posting("solo", us, pay: hourly).payColumn == "$50–60/hr")
+        #expect(merged.payByLocation.map(\.pay.count) == [1, 1, 1, 0])
+
+        // Currency codes written before the number, as Stripe does outside the US.
+        #expect(Pay.parse("The annual salary range for this role is SGD 72,000 - SGD 90,000.").map(\.currency)
+                == ["SGD"])
+    }
+
+    @Test
+    func testFilingsStandInForFullTimePay() throws {
+        let json = #"""
+        {"_latestBegin": "2026-08-01", "firms": {"Jane Street": [
+          {"role": "quantTrader", "city": "New York", "state": "NY", "n": 30, "p25": 250000, "median": 275000, "p75": 300000},
+          {"role": "quantTrader", "city": "Chicago", "state": "IL", "n": 10, "p25": 200000, "median": 235000, "p75": 250000},
+          {"role": "software", "city": "New York", "state": "NY", "n": 12, "p25": 200000, "median": 225000, "p75": 250000}]}}
+        """#
+        let filings = try JSONDecoder().decode(Filings.self, from: Data(json.utf8))
+        func posting(_ title: String, _ city: String, _ state: String, country: String = "US",
+                     level: String = "newgrad") -> Job {
+            var p = job(title)
+            p.company = "Jane Street"; p.level = level
+            p.places = [Place(city: city, regionAbbr: state, country: country)]
+            return p
+        }
+        // Same city: that city's filings.
+        let ny = filings.estimate(for: posting("Quantitative Trader", "New York", "NY"))
+        #expect(ny?.median == 275000 && ny?.n == 30 && ny?.place == "New York, NY")
+        #expect(ny?.column == "H-1B $132/hr")
+        // No filings in that city: the firm's US filings for the role, weighted.
+        let elsewhere = filings.estimate(for: posting("Quantitative Trader", "Austin", "TX"))
+        #expect(elsewhere?.place == "the US" && elsewhere?.n == 40 && elsewhere?.median == 265000)
+        // Interns are never on H-1Bs.
+        #expect(filings.estimate(for: posting("Quantitative Trader Intern", "New York", "NY", level: "intern")) == nil)
+        // No filings for that kind of role.
+        #expect(filings.estimate(for: posting("Hardware Engineer, FPGA", "New York", "NY")) == nil)
+    }
+
+    @Test
+    func testLevelsLinkPointsAtTheRole() {
+        func link(_ company: String, _ title: String, level: String = "intern",
+                  categories: Set<String> = []) -> String? {
+            var posting = job(title)
+            posting.company = company
+            posting.level = level
+            posting.matchedCategories = categories
+            return LevelsFYI.link(for: posting)?.url.absoluteString
+        }
+        // Pages confirmed to exist on Levels.fyi.
+        #expect(link("Jane Street", "Software Engineer Intern")
+                == "https://www.levels.fyi/internships/Jane-Street/Software-Engineer-Intern/")
+        #expect(link("D. E. Shaw", "Software Developer Intern")
+                == "https://www.levels.fyi/internships/D-E-Shaw/Software-Engineer-Intern/")
+        #expect(link("Citadel Securities", "Quantitative Research Intern")
+                == "https://www.levels.fyi/internships/Citadel-Securities/Quantitative-Research-Intern/")
+        #expect(link("IMC Trading", "Quantitative Trader Intern")
+                == "https://www.levels.fyi/internships/IMC-Trading/Quantitative-Trader-Intern/")
+        #expect(link("Point72", "Quantitative Developer Intern")
+                == "https://www.levels.fyi/internships/Point72/Quantitative-Developer-Intern/")
+        // Building trading systems is software, whatever the category says.
+        #expect(link("SIG", "Trading Systems Engineer Intern", categories: ["quant-trading"])
+                == "https://www.levels.fyi/internships/SIG/Software-Engineer-Intern/")
+        #expect(link("Citadel", "Quantitative Researcher", level: "newgrad")
+                == "https://www.levels.fyi/companies/citadel/salaries/data-scientist/title/quantitative-researcher")
+        #expect(link("Jump Trading", "Quantitative Developer", level: "newgrad")
+                == "https://www.levels.fyi/companies/jump-trading/salaries/software-engineer/title/quantitative-developer")
+        // No per-firm trader page for full-time roles: the firm's overview.
+        #expect(link("Optiver", "Graduate Trader", level: "newgrad")
+                == "https://www.levels.fyi/companies/optiver/salaries")
+    }
+
+    @Test
+    func testDeadHostsFailFastAndRateLimitsWait() {
+        func err(_ code: Int) -> Error { NSError(domain: NSURLErrorDomain, code: code) }
+        // A host that doesn't answer won't answer a second later: one attempt.
+        #expect(HTTP.notWorthRetrying(err(NSURLErrorTimedOut), attempt: 0))
+        #expect(HTTP.notWorthRetrying(err(NSURLErrorCannotConnectToHost), attempt: 0))
+        #expect(HTTP.notWorthRetrying(err(NSURLErrorCannotFindHost), attempt: 0))
+        // A dropped connection is worth another go.
+        #expect(!HTTP.notWorthRetrying(err(NSURLErrorNetworkConnectionLost), attempt: 0))
+        #expect(!HTTP.notWorthRetrying(NSError(domain: "other", code: 1), attempt: 0))
+
+        // 429: as long as the server asks, never more than ten seconds.
+        let url = URL(string: "https://example.invalid")!
+        let asked = HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil,
+                                    headerFields: ["Retry-After": "3"])!
+        let greedy = HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil,
+                                     headerFields: ["Retry-After": "120"])!
+        let silent = HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: [:])!
+        #expect(HTTP.waitAfter429(asked, attempt: 0) == 3)
+        #expect(HTTP.waitAfter429(greedy, attempt: 0) == 10)
+        #expect((1.5...2.5).contains(HTTP.waitAfter429(silent, attempt: 0)))
+    }
+
+    @Test
     func testFirmSelectionStaysOutOfTheRoster() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

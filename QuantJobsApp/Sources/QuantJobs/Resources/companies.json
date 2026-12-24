@@ -1136,7 +1136,7 @@
       "token" : "okta"
     },
     {
-      "ats" : "greenhouse",
+      "ats" : "ashby",
       "enabled" : true,
       "name" : "Old Mission Capital",
       "segment" : "Tier 2",
@@ -1145,7 +1145,7 @@
         "market-maker"
       ],
       "tier" : 2,
-      "token" : "oldmissioncapital"
+      "token" : "old-mission-capital"
     },
     {
       "ats" : "workday",
@@ -1419,8 +1419,9 @@
     },
     {
       "ats" : "uber",
-      "enabled" : true,
+      "enabled" : false,
       "name" : "Uber",
+      "note" : "Uber retired the API this read (loadSearchJobsResults answers 'Missing RPC handler') and moved to jobs.uber.com, whose sitemap lists only numeric job ids and whose posting pages answer 403 to scripted requests (checked 2026-12-24).",
       "segment" : "FAANG+",
       "tags" : [
         "bigtech"
@@ -1812,7 +1813,7 @@
       "token" : "linear"
     },
     {
-      "ats" : "greenhouse",
+      "ats" : "ashby",
       "enabled" : true,
       "name" : "Marqeta",
       "segment" : "FAANG+",
@@ -1821,7 +1822,7 @@
         "fintech"
       ],
       "tier" : 3,
-      "token" : "marqeta"
+      "token" : "marqeta-inc"
     },
     {
       "ats" : "ashby",
@@ -1884,16 +1885,18 @@
       "token" : "physicalintelligence"
     },
     {
-      "ats" : "greenhouse",
+      "ats" : "workday",
       "enabled" : true,
+      "host" : "postman.wd108.myworkdayjobs.com",
       "name" : "Postman",
       "segment" : "Startups",
+      "site" : "careers",
       "tags" : [
         "bigtech",
         "infra"
       ],
-      "tier" : 3,
-      "token" : "postman"
+      "tenant" : "postman",
+      "tier" : 3
     },
     {
       "ats" : "greenhouse",
@@ -2146,8 +2149,9 @@
     },
     {
       "ats" : "ashby",
-      "enabled" : true,
+      "enabled" : false,
       "name" : "Cursor",
+      "note" : "cursor.com/careers lists no roles and its posting pages answer 404; the site now links to grok.com and x.ai. Its Ashby board (cursor) answers 404 too. Rechecked 2026-12-24.",
       "segment" : "Frontier AI",
       "tags" : [
         "bigtech",
@@ -2303,19 +2307,17 @@
       "token" : "notion"
     },
     {
-      "ats" : "sitemap",
+      "ats" : "ashby",
       "enabled" : true,
-      "host" : "plaid.com",
       "name" : "Plaid",
-      "note" : "Its board is RippleMatch, which exposes no readable API — but plaid.com's own sitemap lists every opening as a page under /careers/openings/.",
-      "path" : "/careers/openings/",
+      "note" : "Moved from RippleMatch to Ashby (plaid); plaid.com's careers pages now link there (checked 2026-12-24).",
       "segment" : "Startups",
-      "sitemap" : "sitemap.xml",
       "tags" : [
         "bigtech",
         "fintech"
       ],
-      "tier" : 1
+      "tier" : 1,
+      "token" : "plaid"
     },
     {
       "ats" : "smartrecruiters",
@@ -2425,7 +2427,7 @@
       "token" : "voloridgeinvestmentmanagement"
     },
     {
-      "ats" : "greenhouse",
+      "ats" : "ashby",
       "enabled" : true,
       "name" : "Wayve",
       "segment" : "Frontier AI",
@@ -2439,8 +2441,9 @@
     },
     {
       "ats" : "greenhouse",
-      "enabled" : true,
+      "enabled" : false,
       "name" : "xAI",
+      "note" : "xAI's Greenhouse board (xai) answers 404 since its merger with SpaceX; its roles, Grok included, are on SpaceX's board (spacex), which carries no xAI department to separate them. Switch on SpaceX instead (checked 2026-12-24).",
       "segment" : "Frontier AI",
       "tags" : [
         "bigtech",
@@ -2461,6 +2464,67 @@
       ],
       "tier" : 2,
       "token" : "zoox"
+    },
+    {
+      "ats" : "ashby",
+      "enabled" : true,
+      "name" : "Cognition",
+      "segment" : "Frontier AI",
+      "tags" : [
+        "bigtech",
+        "ai"
+      ],
+      "tier" : 2,
+      "token" : "cognition"
+    },
+    {
+      "ats" : "ashby",
+      "enabled" : true,
+      "name" : "Thinking Machines Lab",
+      "segment" : "Frontier AI",
+      "tags" : [
+        "bigtech",
+        "ai"
+      ],
+      "tier" : 2,
+      "token" : "thinkingmachines"
+    },
+    {
+      "ats" : "ashby",
+      "enabled" : true,
+      "name" : "Reflection AI",
+      "segment" : "Frontier AI",
+      "tags" : [
+        "bigtech",
+        "ai"
+      ],
+      "tier" : 3,
+      "token" : "reflectionai"
+    },
+    {
+      "ats" : "lever",
+      "enabled" : true,
+      "name" : "Wintermute",
+      "segment" : "Tier 3",
+      "tags" : [
+        "quant",
+        "market-maker",
+        "crypto"
+      ],
+      "tier" : 3,
+      "token" : "wintermute-trading"
+    },
+    {
+      "ats" : "greenhouse",
+      "enabled" : true,
+      "name" : "Garda Capital",
+      "segment" : "Tier 3",
+      "tags" : [
+        "quant",
+        "hedge-fund"
+      ],
+      "tier" : 3,
+      "token" : "gardacp"
     }
   ]
 }

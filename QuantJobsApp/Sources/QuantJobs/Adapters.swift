@@ -15,6 +15,9 @@ struct RawJob: Sendable {
     /// "ok" for a firm's own board — it is the source of truth. Aggregated
     /// rows get checked and come back "ok" or "blocked".
     var linkStatus: String = "ok"
+    /// Pay the board states in a field of its own. Empty for most boards,
+    /// whose pay, when there is any, is only in the description.
+    var pay: [PayRange] = []
 }
 
 /// Each adapter turns a company config into raw postings.
@@ -60,8 +63,11 @@ enum Adapters {
 
     static func greenhouse(_ c: Company, deep: Bool) async throws -> [RawJob] {
         let token = try token(c)
-        var url = "https://boards-api.greenhouse.io/v1/boards/\(token)/jobs"
-        if deep { url += "?content=true" }
+        // pay_transparency adds each posting's pay ranges, which Greenhouse
+        // keeps out of the description — without it most of the pay that
+        // US postings are required to state never reaches us.
+        var url = "https://boards-api.greenhouse.io/v1/boards/\(token)/jobs?pay_transparency=true"
+        if deep { url += "&content=true" }
         let payload = try await HTTP.object(url)
         let jobs = payload["jobs"] as? [[String: Any]] ?? []
 
@@ -78,7 +84,8 @@ enum Adapters {
                 url: j["absolute_url"] as? String ?? "",
                 posted: Clean.isoDate(j["updated_at"] ?? j["first_published"]),
                 department: depts.joined(separator: ", "),
-                description: deep ? Clean.html(j["content"] as? String) : "")
+                description: deep ? Clean.html(j["content"] as? String) : "",
+                pay: Pay.greenhouse(j["pay_input_ranges"]))
         }
     }
 
@@ -142,9 +149,11 @@ enum Adapters {
         // everything is re-read eventually and a stale one cannot last.
         var cache = ConfigStore.loadMetaCache()
         let known = listed.filter { cache[$0.url] != nil }
+        // A twentieth a run: titles and offices change rarely (17 of 500 in a
+        // month), and each page is a request; a tenth was 150 at Meta's size.
         let refresh = known
             .sorted { (cache[$0.url]?.read ?? "") < (cache[$1.url]?.read ?? "") }
-            .prefix(max(40, known.count / 10))
+            .prefix(max(40, known.count / 20))
         let wanted = listed.filter { cache[$0.url] == nil }
             + refresh.map { (url: $0.url, modified: $0.modified) }
 
@@ -162,7 +171,10 @@ enum Adapters {
                 for entry in urls {
                     group.addTask {
                         let job = try? await gate.run {
-                            let page = try await HTTP.data(entry.url,
+                            // Only up to the end of the JobPosting script: the
+                            // page behind it is a megabyte nobody reads.
+                            let page = try await HTTP.head(entry.url,
+                                                           until: ["application/ld+json", "</script>"],
                                                            headers: Self.browserHeaders,
                                                            retries: 2,
                                                            using: HTTP.bulkSession)
@@ -208,8 +220,10 @@ enum Adapters {
                                          department: job.department, read: today)
         }
         // Anything the sitemap no longer lists is gone; keeping it would serve a
-        // posting that does not exist.
-        let live = Set(listed.map(\.url))
+        // posting that does not exist. The whole sitemap, not the capped list:
+        // pruning to the cap, when Meta listed more than it, dropped ~300
+        // postings a day that the next launch then read all over again.
+        let live = Set(entries.map(\.url))
         cache = cache.filter { live.contains($0.key) }
         ConfigStore.saveMetaCache(cache)
 
@@ -221,13 +235,14 @@ enum Adapters {
         }
     }
 
-    /// How many postings to read. Meta lists around nine hundred; this is not a
-    /// limit anyone has hit, it is a guard against a sitemap that grows by an
-    /// order of magnitude without anyone noticing the run got slower.
-    private static let metaCap = 1200
+    /// How many postings to read. Meta listed about nine hundred, then 1,496 by
+    /// December 2026 — past the old cap of 1,200, which turned it from a guard
+    /// into a daily rotation of re-reads. Still a guard against a sitemap that
+    /// grows by an order of magnitude without anyone noticing the run got slower.
+    private static let metaCap = 4000
 
     /// The schema.org JobPosting a Meta posting page carries, which sits in the
-    /// first two kilobytes of it.
+    /// first five kilobytes of it.
     private static func metaPosting(_ html: String, url: String, deep: Bool) -> RawJob? {
         guard let open = html.range(of: "application/ld+json"),
               let gt = html.range(of: ">", range: open.upperBound..<html.endIndex),
@@ -423,7 +438,8 @@ enum Adapters {
                 posted: Clean.isoDate(j["createdAt"]),
                 department: [team, commitment].compactMap { $0 }.joined(separator: " / "),
                 // Lever ships the description inline, so `deep` costs nothing here.
-                description: j["descriptionPlain"] as? String ?? "")
+                description: j["descriptionPlain"] as? String ?? "",
+                pay: Pay.lever(j["salaryRange"]))
         }
     }
 
@@ -438,7 +454,7 @@ enum Adapters {
     static func ashby(_ c: Company, deep: Bool) async throws -> [RawJob] {
         let token = try token(c)
         let payload = try await HTTP.object(
-            "https://api.ashbyhq.com/posting-api/job-board/\(token)")
+            "https://api.ashbyhq.com/posting-api/job-board/\(token)?includeCompensation=true")
 
         guard let jobs = payload["jobs"] as? [[String: Any]] else {
             throw FetchError.badPayload("no such Ashby board")
@@ -454,7 +470,8 @@ enum Adapters {
                 url: j["jobUrl"] as? String ?? "",
                 posted: Clean.isoDate(j["publishedAt"]),
                 department: [dept, type].compactMap { $0 }.joined(separator: " / "),
-                description: j["descriptionPlain"] as? String ?? "")
+                description: j["descriptionPlain"] as? String ?? "",
+                pay: Pay.ashby(j["compensation"]))
         }
     }
 
@@ -815,7 +832,7 @@ enum Adapters {
     }
 
     /// Cloudflare in front of it wants a browser-shaped request.
-    private static let browserHeaders = [
+    static let browserHeaders = [
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
         "Sec-Fetch-Dest": "document",

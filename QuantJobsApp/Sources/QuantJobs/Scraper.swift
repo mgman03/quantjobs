@@ -55,7 +55,9 @@ enum Scraper {
                    description: raw.description, ats: company.ats, tags: company.tags,
                    level: Levels.detect(title: raw.title, department: raw.department),
                    places: LocationParser.parse(raw.location),
-                   linkStatus: raw.linkStatus)
+                   linkStatus: raw.linkStatus,
+                   pay: { let p = raw.pay.isEmpty ? Pay.parse(raw.description) : raw.pay
+                          return p.isEmpty ? nil : p }())
     }
 
     /// Roughly how long each kind of board takes. Some sources need hundreds of
@@ -276,7 +278,7 @@ extension Array where Element == Job {
                 Job.Variant(location: $0.location,
                             locationDisplay: LocationParser.format($0.places,
                                                                    raw: $0.location),
-                            url: $0.url, posted: $0.posted, key: $0.key)
+                            url: $0.url, posted: $0.posted, key: $0.key, pay: $0.pay)
             }
             return primary
         }

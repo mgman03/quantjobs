@@ -98,6 +98,10 @@ final class Updater {
     /// the window is created, so closing and reopening it is not a new launch
     /// and should not be a new request.
     func checkOnLaunch() async {
+        // A bare binary has no Info.plist, so it reports version "0" and every
+        // release looked newer: a development build offered the update it was
+        // built from on every launch. It can't install one anyway.
+        guard Self.isBundled else { return }
         let last = UserDefaults.standard.double(forKey: Self.lastCheckKey)
         guard Date().timeIntervalSince1970 - last > 60 else { return }
         await check(quietly: true)

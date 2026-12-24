@@ -92,6 +92,7 @@ enum ConfigStore {
     static var syncURL: URL { directory.appendingPathComponent(".sync.json") }
     static var metaCacheURL: URL { directory.appendingPathComponent(".meta-cache.json") }
     static var selectionURL: URL { directory.appendingPathComponent(".firms.json") }
+    static var payCacheURL: URL { directory.appendingPathComponent(".pay-cache.json") }
 
     // MARK: seeding
 
@@ -395,6 +396,21 @@ enum ConfigStore {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         try? enc.encode(cache).write(to: metaCacheURL, options: .atomic)
+    }
+
+    // MARK: pay read from posting pages
+
+    static func loadPayCache() -> [String: PayLookup.Entry] {
+        guard let data = try? Data(contentsOf: payCacheURL),
+              let d = try? JSONDecoder().decode([String: PayLookup.Entry].self, from: data)
+        else { return [:] }
+        return d
+    }
+
+    static func savePayCache(_ cache: [String: PayLookup.Entry]) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        try? enc.encode(cache).write(to: payCacheURL, options: .atomic)
     }
 
     // MARK: sync

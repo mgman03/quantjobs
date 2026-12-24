@@ -28,10 +28,14 @@ struct ContentView: View {
     private enum Shape { case tight, narrow, medium, wide }
 
     private var shape: Shape {
-        if pane < 560 { .tight }
-        else if pane < 740 { .narrow }
-        else if pane < 1000 { .medium }
-        else { .wide }
+        // The panel's width comes out of the table's, so it counts against the
+        // table here. Measuring the pane alone showed every column beside an
+        // open panel and squeezed Role to "Software Engi…" to fit them.
+        let room = pane - (selectedJob != nil ? 300 : 0)
+        if room < 560 { return .tight }
+        if room < 740 { return .narrow }
+        if room < 1000 { return .medium }
+        return .wide
     }
 
     /// The narrowest the table can draw itself: the sum of the minimums of the
@@ -46,7 +50,7 @@ struct ContentView: View {
         var w: CGFloat = 84 + 74 + 96          // marks + Company + Role
         if model.list == .applied { w += 84 }  // Progress
         if shape != .tight { w += 66 }         // Level
-        if shape == .wide || shape == .medium { w += 66 }   // Posted
+        if shape == .wide || shape == .medium { w += 66 + 122 }  // Posted, Pay
         if shape == .wide { w += 84 }          // Location
         return w + 12
     }
@@ -189,6 +193,10 @@ struct ContentView: View {
         // Role you can read.
         .onChange(of: shape, initial: true) {
             columns[visibility: "location"] = shape == .wide ? .visible : .hidden
+            // Pay outlasts Location: it is the one fact here the posting
+            // states that the rest of the row can't stand in for.
+            columns[visibility: "pay"] =
+                shape == .wide || shape == .medium ? .visible : .hidden
             columns[visibility: "posted"] =
                 shape == .wide || shape == .medium ? .visible : .hidden
             columns[visibility: "level"] = shape == .tight ? .hidden : .visible
@@ -209,6 +217,7 @@ struct ContentView: View {
             // cannot leave the window indefinitely showing yesterday's cache.
             model.refreshAfterLaunch()
             await model.mergeSharedLedger()
+            await model.refreshFilings()
             // And whatever was starred on the phone since the window was last
             // open. Silent when syncing has not been set up.
             await model.syncMarks()
@@ -552,6 +561,46 @@ struct ContentView: View {
             }
             .width(min: 84, ideal: 128, max: 200)
             .customizationID("location")
+
+            // Per hour whatever the posting said, so the column compares; the
+            // posting's own wording is on hover and in the panel. Sorting puts
+            // unstated pay last when highest-first.
+            TableColumn("Pay", value: \.paySortKey) { job in
+                if let pay = job.payColumn {
+                    // A merged row spans every location it stands for.
+                    Text(pay)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .help(job.payByLocation.map { location, ranges in
+                            "\(location): " + (ranges.isEmpty ? "not stated"
+                                : ranges.map(\.stated).joined(separator: "; "))
+                        }.joined(separator: "\n"))
+                } else if let fallback = model.payFallback(for: job) {
+                    // Not this posting's pay: what the firm states for the same
+                    // kind of role elsewhere, or what it filed for H-1B hires.
+                    // Dimmed and labelled so it can't pass for the posting's own.
+                    switch fallback {
+                    case .sibling(let country, let pay):
+                        Text("\(country) \(Pay.column(pay) ?? "")")
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                            .help("This posting states no pay. \(job.company) states "
+                                  + pay.map(\.stated).joined(separator: "; ")
+                                  + " for the same kind of role in \(country).")
+                    case .filings(let filed):
+                        Text(job.places.contains { $0.country == "US" } ? filed.column : filed.foreignColumn)
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                            .help("This posting states no pay. \(job.company)'s H-1B filings for "
+                                  + "non-senior roles of this kind: \(filed.stated) "
+                                  + "(\(filed.spread)). Base salary only, from the US Department of Labor.")
+                    }
+                } else {
+                    Text("–").foregroundStyle(.tertiary)
+                }
+            }
+            .width(122)
+            .customizationID("pay")
 
             TableColumn("Level", value: \.level) { job in
                 if job.levelShort.isEmpty {
@@ -943,11 +992,31 @@ private struct TableFitter: NSViewRepresentable {
         let insets = clip.contentInsets
         let room = clip.bounds.width - insets.left - insets.right
         let spare = room - table.rect(ofColumn: last).maxX
-        guard abs(spare) >= 1 else { return }
         let columns = visible.map { table.tableColumns[$0] }
         if let role = columns.max(by: { $0.maxWidth < $1.maxWidth }),
            role.width + spare >= role.minWidth {
-            role.width += spare
+            // Room to spare goes first to the capped columns, up to their caps —
+            // "Databri…" and "Greenwich, U…" beside a Role column with a third
+            // of the window empty — as long as Role keeps enough to read.
+            // And taken back from them first when the window narrows, down to
+            // about where they start, or Role was left at "Software Engi…"
+            // beside a Company column still as wide as the larger window let it be.
+            var roleWidth = role.width + spare
+            let capped = columns.filter { $0 !== role && $0.minWidth < $0.maxWidth }
+            for column in capped where roleWidth < 360 {
+                let floor = column.minWidth + (column.maxWidth - column.minWidth) / 3
+                let take = Swift.min(column.width - floor, 360 - roleWidth)
+                guard take > 0 else { continue }
+                column.width -= take
+                roleWidth += take
+            }
+            for column in capped {
+                let give = Swift.min(column.maxWidth - column.width, roleWidth - 360)
+                guard give > 0 else { continue }
+                column.width += give
+                roleWidth -= give
+            }
+            role.width = roleWidth
         } else {
             // Too narrow even with Role at its minimum: take the rest of the
             // cut from the other flexible columns, down to their minimums.

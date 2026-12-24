@@ -68,6 +68,9 @@ fi
 for f in companies categories locations; do
     cp "../$f.json" "Sources/QuantJobs/Resources/$f.json"
 done
+# Built from the Department of Labor's files by tools/build-filings.py; a
+# checkout that hasn't run it yet just ships without.
+[ -f ../filings.json ] && cp ../filings.json Sources/QuantJobs/Resources/filings.json
 
 # One source of truth for the version: the updater compares what the running
 # bundle reports against the latest release tag, so a hardcoded Info.plist that

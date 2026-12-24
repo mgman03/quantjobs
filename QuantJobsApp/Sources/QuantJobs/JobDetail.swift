@@ -48,6 +48,7 @@ struct JobDetail: View {
                 JobDetailContent(
                     job: job,
                     tracking: model.trackedEntry(for: job),
+                    payFallback: model.payFallback(for: job),
                     onToggle: { model.toggleStatus($0, for: [job]) },
                     onRecord: { model.record($0, on: $1, for: [job]) },
                     onRepeat: { model.record($0, on: $1, repeating: true, for: [job]) },
@@ -278,6 +279,8 @@ struct JobDetailContent: View {
 
     let job: Job
     let tracking: TrackedJob?
+    /// What to show for a posting that states no pay; see AppModel.payFallback.
+    var payFallback: AppModel.PayFallback? = nil
     var onToggle: (JobStatus) -> Void = { _ in }
     var onRecord: (Stage, String) -> Void = { _, _ in }
     var onRepeat: (Stage, String) -> Void = { _, _ in }
@@ -294,7 +297,7 @@ struct JobDetailContent: View {
     /// `@Observable` state never settles under ImageRenderer, and the note
     /// state has to be seeded in `init` rather than `onAppear` for the same
     /// reason. Being a dumb view is also just easier to reason about.
-    init(job: Job, tracking: TrackedJob?,
+    init(job: Job, tracking: TrackedJob?, payFallback: AppModel.PayFallback? = nil,
          onToggle: @escaping (JobStatus) -> Void = { _ in },
          onRecord: @escaping (Stage, String) -> Void = { _, _ in },
          onRepeat: @escaping (Stage, String) -> Void = { _, _ in },
@@ -304,6 +307,7 @@ struct JobDetailContent: View {
          onSaveNote: @escaping (String) -> Void = { _ in }) {
         self.job = job
         self.tracking = tracking
+        self.payFallback = payFallback
         self.onToggle = onToggle
         self.onRecord = onRecord
         self.onRepeat = onRepeat
@@ -571,6 +575,7 @@ struct JobDetailContent: View {
                     row("As posted", job.location)
                 }
             }
+            payRow(job)
             // Relative age only, with the date on hover: "2026-07-28 · 11 days
             // ago" is wider than the value column and wrapped every time.
             // effectiveDate, like the table's column: "not stated" was showing
@@ -592,6 +597,85 @@ struct JobDetailContent: View {
             }
         }
         .font(.callout)
+    }
+
+    /// Pay as the posting states it, a line per range — some give one per
+    /// city. Where it states none, the self-reported figures on Levels.fyi are
+    /// one click away: a link, because their data is theirs to show.
+    private func payRow(_ job: Job) -> some View {
+        GridRow {
+            Text("Pay")
+                .foregroundStyle(.secondary)
+                .gridColumnAlignment(.leading)
+            VStack(alignment: .leading, spacing: 2) {
+                if !job.allPay.isEmpty {
+                    // A merged row: each office with what it states, so four
+                    // offices no longer read as if one's pay applied to all.
+                    if job.isMerged {
+                        ForEach(Array(job.payByLocation.enumerated()), id: \.offset) { _, entry in
+                            Text(entry.location)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                            if entry.pay.isEmpty {
+                                Text("not stated").foregroundStyle(.tertiary)
+                            } else {
+                                ranges(entry.pay)
+                            }
+                        }
+                    } else {
+                        ranges(job.allPay)
+                    }
+                } else {
+                    Text("not stated").foregroundStyle(.secondary)
+                    switch payFallback {
+                    case .sibling(let country, let pay)?:
+                        if let first = pay.first {
+                            Text("\(job.company) in \(country): \(first.stated)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .help("What \(job.company) states for the same kind of role in "
+                                      + "\(country) — not this posting's own pay.")
+                        }
+                    case .filings(let filed)?:
+                        Text("H-1B filings: \(filed.stated)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .help("Base salaries \(job.company) filed with the US "
+                                  + "Department of Labor for non-senior roles of this kind (\(filed.spread)). "
+                                  + "Not this posting's own pay; no bonus.")
+                    case nil:
+                        EmptyView()
+                    }
+                }
+                // A small button rather than a sentence-long link: "Quantitative
+                // Research Intern pay on Levels.fyi" is wider than this column
+                // and ran out of the panel. Which page it opens is on hover.
+                if let (url, what) = LevelsFYI.link(for: job) {
+                    Button {
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        Label("Levels.fyi", systemImage: "arrow.up.right.square")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .padding(.top, 2)
+                    .help("\(what), as reported on Levels.fyi")
+                }
+            }
+        }
+    }
+
+    private func ranges(_ pay: [PayRange]) -> some View {
+        ForEach(pay, id: \.self) { range in
+            Text(range.label.isEmpty ? range.stated : "\(range.stated) · \(range.label)")
+                .fixedSize(horizontal: false, vertical: true)
+                .help(range.unit == .hour ? ""
+                      : "About \(Pay.column([range]) ?? "") over a 40-hour week")
+        }
     }
 
     private func row(_ label: String, _ value: String,

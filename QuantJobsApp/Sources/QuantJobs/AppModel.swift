@@ -282,6 +282,13 @@ final class AppModel {
     private var seen: [String: Sighting] = [:]
     private var task: Task<Void, Never>?
 
+    /// Pay read from posting pages; see PayLookup. Loaded on first use.
+    private var payCache: [String: PayLookup.Entry]?
+    private var payTask: Task<Void, Never>?
+    /// What a firm states for each kind of role, by country — for rows that
+    /// state nothing themselves. Keyed by `payHintKey`; rebuilt with results.
+    private(set) var payHints: [String: [String: [PayRange]]] = [:]
+
     // MARK: - Lists
 
     /// Which collection the table is showing.
@@ -997,6 +1004,7 @@ final class AppModel {
             showingCache = true
             cacheDate = cache.savedAt
         }
+        applyPayCache()
         resultsVersion += 1
         isLoaded = true
         loadStalled = false
@@ -1442,7 +1450,15 @@ final class AppModel {
             scrapedCompanies.insert(result.company.name)
             scrapedKeys.formUnion(allKeys)
         }
-        jobs.append(contentsOf: batch)
+        // Pay read from posting pages goes straight back on, so a refresh
+        // doesn't blank the column until it has finished.
+        if payCache == nil { payCache = ConfigStore.loadPayCache() }
+        jobs.append(contentsOf: batch.map { job in
+            guard job.pay == nil, let found = payCache?[job.url]?.pay, !found.isEmpty else { return job }
+            var job = job
+            job.pay = found
+            return job
+        })
         resultsVersion += 1
     }
 
@@ -1467,6 +1483,7 @@ final class AppModel {
         refreshTracked(from: jobs)
         reconcileTracked()
 
+        applyPayCache()
         ConfigStore.saveCache(ConfigStore.ResultCache(
             savedAt: Date(),
             category: selectedCategoryID,
@@ -1474,6 +1491,137 @@ final class AppModel {
             jobs: jobs))
         scrapedKeys = []
         scrapedCompanies = []
+        lookUpPay()
+    }
+
+    // MARK: - Pay from posting pages
+
+    /// Puts pay already read from posting pages back on the rows a refresh
+    /// just rebuilt from board lists, which never carry it.
+    private func applyPayCache() {
+        if payCache == nil { payCache = ConfigStore.loadPayCache() }
+        if filings == nil { filings = ConfigStore.loadFilings() }
+        guard let cache = payCache else { return }
+        var changed = false
+        for i in jobs.indices where jobs[i].pay == nil {
+            if let found = cache[jobs[i].url]?.pay, !found.isEmpty {
+                jobs[i].pay = found
+                changed = true
+            }
+        }
+        rebuildPayHints()
+        if changed { resultsVersion += 1 }
+    }
+
+    /// Reads, in the background, the pay of the postings whose page states it
+    /// and whose list entry didn't. Four at a time; each row fills in as its
+    /// answer lands.
+    private func lookUpPay() {
+        #if canImport(AppKit)
+        let today = Job.dateFormatter.string(from: Date())
+        let todo = PayLookup.candidates(jobs, cache: payCache ?? [:], today: today)
+        guard !todo.isEmpty else { return }
+        let firms = Dictionary(companies.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        payTask?.cancel()
+        payTask = Task { [weak self] in
+            var queue = todo[...]
+            await withTaskGroup(of: (String, [PayRange]?).self) { group in
+                func next() {
+                    guard let job = queue.popFirst() else { return }
+                    let firm = firms[job.company]
+                    group.addTask { (job.url, await PayLookup.fetch(job, company: firm)) }
+                }
+                for _ in 0..<4 { next() }
+                while let (url, pay) = await group.next() {
+                    if let pay { self?.recordPay(pay, for: url, today: today) }
+                    if !Task.isCancelled { next() }
+                }
+            }
+            self?.finishPayLookup()
+        }
+        #endif
+    }
+
+    private func recordPay(_ pay: [PayRange], for url: String, today: String) {
+        payCache?[url] = PayLookup.Entry(checked: today, pay: pay)
+        guard !pay.isEmpty else { return }
+        for i in jobs.indices where jobs[i].url == url && jobs[i].pay == nil {
+            jobs[i].pay = pay
+        }
+        resultsVersion += 1
+    }
+
+    private func finishPayLookup() {
+        guard let cache = payCache else { return }
+        ConfigStore.savePayCache(cache)
+        rebuildPayHints()
+        resultsVersion += 1
+        ConfigStore.saveCache(ConfigStore.ResultCache(
+            savedAt: cacheDate ?? Date(),
+            category: selectedCategoryID,
+            level: level.rawValue,
+            jobs: jobs))
+    }
+
+    // MARK: - Pay hints for rows that state none
+
+    /// One kind of role at one firm and level: "Jump Trading|software|intern".
+    /// By kind rather than exact title — "Software Engineer Intern" and
+    /// "Software Engineering Internship (C++)" pay alike, and matching titles
+    /// exactly left most rows without a hint.
+    nonisolated static func payHintKey(_ job: Job) -> String {
+        "\(job.company)|\(LevelsFYI.role(of: job))|\(job.level)"
+    }
+
+    /// Most postings outside the US state nothing, and some firms state pay
+    /// nowhere in the US either. The nearest real figure is what the same firm
+    /// states for the same kind of role elsewhere — shown as that, with the
+    /// country it comes from, never as this posting's own.
+    private func rebuildPayHints() {
+        var hints: [String: [String: [PayRange]]] = [:]
+        for job in jobs {
+            guard let pay = job.pay, !pay.isEmpty else { continue }
+            let key = Self.payHintKey(job)
+            for country in Set(job.places.map(\.country)) where !country.isEmpty {
+                if hints[key]?[country] == nil { hints[key, default: [:]][country] = pay }
+            }
+        }
+        payHints = hints
+    }
+
+    /// H-1B filings, loaded with the pay cache; see Filings.
+    private var filings: Filings?
+
+    /// What a row stating no pay shows instead, dimmed and labelled.
+    enum PayFallback: Equatable {
+        /// What the firm states for the same kind of role in another country.
+        case sibling(country: String, pay: [PayRange])
+        /// What the firm filed for the same kind of role with the Department of Labor.
+        case filings(Filings.Estimate)
+    }
+
+    /// Filings first for a full-time US row — the firm's own figure for that
+    /// city. Elsewhere a sibling posting's stated pay comes first, being pay for
+    /// this kind of posting rather than a visa filing, and the firm's US filings
+    /// are the last resort.
+    func payFallback(for job: Job) -> PayFallback? {
+        guard job.allPay.isEmpty else { return nil }
+        let filed = (filings ?? .empty).estimate(for: job)
+        let inUS = job.places.contains { $0.country == "US" }
+        if inUS, let filed, filed.place != "the US" { return .filings(filed) }
+        if let hint = payHint(for: job) { return .sibling(country: hint.country, pay: hint.pay) }
+        return filed.map(PayFallback.filings)
+    }
+
+    /// For a row stating no pay at any of its locations: the same kind of role
+    /// at this firm, from the row's own country if a sibling posting there
+    /// states pay, else the US, else wherever one does.
+    func payHint(for job: Job) -> (country: String, pay: [PayRange])? {
+        guard job.allPay.isEmpty, let byCountry = payHints[Self.payHintKey(job)] else { return nil }
+        for country in job.places.map(\.country) + ["US"] {
+            if let pay = byCountry[country] { return (country, pay) }
+        }
+        return byCountry.sorted { $0.key < $1.key }.first.map { ($0.key, $0.value) }
     }
 
     /// Works out which saved postings have gone from the boards.
@@ -1543,6 +1691,14 @@ final class AppModel {
     /// Folds the scheduled fetch's ledger into the local one, so a posting
     /// carries the date it was first advertised rather than the date this
     /// particular machine happened to notice it. See `SharedLedger`.
+    /// Newer H-1B figures from the repository, if a quarter has landed since.
+    func refreshFilings() async {
+        let current = (filings ?? ConfigStore.loadFilings()).latestBegin
+        guard await ConfigStore.refreshFilings(newerThan: current) else { return }
+        filings = ConfigStore.loadFilings()
+        resultsVersion += 1
+    }
+
     func mergeSharedLedger() async {
         let incoming = await SharedLedger.fetch()
         guard !incoming.isEmpty else { return }
