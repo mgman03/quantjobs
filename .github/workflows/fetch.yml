@@ -22,6 +22,9 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
+    # A full run takes three or four minutes. Without a limit, a board that
+    # hung held the job, and every hourly run queued behind it, for six hours.
+    timeout-minutes: 30
     container: swift:6.0
     permissions:
       contents: write        # only to force-push the ledger to the state branch

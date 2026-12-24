@@ -550,6 +550,23 @@ struct RegressionTests {
     }
 
     @Test
+    func testBoardDeadlineCutsOffAHungBoard() async throws {
+        let quick = try await Scraper.withDeadline(1) { 42 }
+        #expect(quick == 42)
+        let started = Date()
+        do {
+            // Ignores cancellation on purpose, like a request that hangs.
+            _ = try await Scraper.withDeadline(0.3) { () -> Int in
+                while Date().timeIntervalSince(started) < 3 { usleep(10_000) }
+                return 1
+            }
+            Issue.record("a hung board should fail at its deadline")
+        } catch {
+            #expect(Date().timeIntervalSince(started) < 1.5)
+        }
+    }
+
+    @Test
     func testDeadHostsFailFastAndRateLimitsWait() {
         func err(_ code: Int) -> Error { NSError(domain: NSURLErrorDomain, code: code) }
         // A host that doesn't answer won't answer a second later: one attempt.

@@ -20,7 +20,9 @@ enum Scraper {
         let started = Date()
         func elapsed() -> Double { Date().timeIntervalSince(started) }
         do {
-            let raw = try await Adapters.fetch(c, deep: deep)
+            let raw = try await withDeadline(boardDeadline) {
+                try await Adapters.fetch(c, deep: deep)
+            }
             let jobs = await parseJobs(raw, company: c)
             return BoardResult(company: c, jobs: jobs, failure: nil,
                                seconds: elapsed())
@@ -34,6 +36,51 @@ enum Scraper {
         } catch {
             return BoardResult(company: c, jobs: [], failure: error.localizedDescription,
                                seconds: elapsed())
+        }
+    }
+
+    /// No board gets longer than this. The largest — Meta reading new posting
+    /// pages, Citi's Workday tenant — take well under a minute; a board past
+    /// three has hung. On Linux, URLSession can wait on a host that never
+    /// accepts the connection without its timeout firing, and with SIG's board
+    /// down that held the scheduled fetch for most of an hour.
+    static let boardDeadline: Double = 180
+
+    /// The work's result, or a failure once `seconds` pass. The work runs in a
+    /// task of its own and is cancelled, not awaited, at the deadline: a task
+    /// group would wait for a request that ignores cancellation, which is the
+    /// very hang this exists to cut off.
+    static func withDeadline<T: Sendable>(
+        _ seconds: Double, _ work: @Sendable @escaping () async throws -> T
+    ) async throws -> T {
+        let once = Once()
+        return try await withCheckedThrowingContinuation { (done: CheckedContinuation<T, Error>) in
+            let job = Task {
+                do {
+                    let value = try await work()
+                    if once.claim() { done.resume(returning: value) }
+                } catch {
+                    if once.claim() { done.resume(throwing: error) }
+                }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                guard once.claim() else { return }
+                job.cancel()
+                done.resume(throwing: FetchError.transport("no answer in \(Int(seconds))s"))
+            }
+        }
+    }
+
+    /// Lets exactly one of two racers resume a continuation.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taken = false
+        func claim() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if taken { return false }
+            taken = true
+            return true
         }
     }
 
